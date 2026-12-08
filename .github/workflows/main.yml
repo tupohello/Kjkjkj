@@ -1,0 +1,208 @@
+# .github/workflows/ios_simulation_experiment.yml
+name: iOS Simulation Research Environment
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_minutes:
+        description: 'Session duration in minutes (1-300)'
+        required: false
+        default: '60'
+        type: number
+
+env:
+  NOVNC_PORT: '6080'
+  VNC_PORT:   '5900'
+
+jobs:
+  research-session:
+    name: iOS Device Simulation
+    runs-on: macos-15
+    timeout-minutes: 310
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate session config
+        id: cfg
+        run: |
+          DURATION="${{ github.event.inputs.session_minutes }}"
+          DURATION="${DURATION:-60}"
+          if ! [[ "$DURATION" =~ ^[0-9]+$ ]] || [ "$DURATION" -lt 1 ] || [ "$DURATION" -gt 300 ]; then
+            DURATION=60
+          fi
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
+          echo "Session: ${DURATION} minutes"
+
+      - name: Log environment
+        run: |
+          echo "OS      : $(sw_vers -productName) $(sw_vers -productVersion)"
+          echo "Arch    : $(uname -m)"
+          echo "CPU     : $(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo 'Apple Silicon')"
+          echo "Xcode   : $(xcodebuild -version | head -1)"
+          xcrun simctl list runtimes | grep iOS || true
+
+      - name: Install dependencies
+        run: |
+          pip3 install -q websockify Pillow --break-system-packages 2>/dev/null             || pip3 install -q websockify Pillow --user
+          python3 -c "import websockify; print('websockify OK')"
+          python3 -c "from PIL import Image; print('Pillow OK')"
+          python3 -c "import Quartz; print('Quartz OK')" 2>/dev/null || echo "Quartz not available (input injection may be limited)"
+
+      - name: Clone noVNC
+        run: git clone --depth=1 -q https://github.com/novnc/noVNC.git /tmp/novnc
+
+      - name: Install cloudflared
+        run: |
+          ARCH=$(uname -m)
+          [ "$ARCH" = "arm64" ] && CF_ARCH="arm64" || CF_ARCH="amd64"
+          curl -sSfL             "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-${CF_ARCH}.tgz"             -o /tmp/cf.tgz
+          tar xzf /tmp/cf.tgz -C /tmp
+          chmod +x /tmp/cloudflared
+          /tmp/cloudflared --version
+
+      - name: Write Python VNC server
+        run: |
+          echo 'aW1wb3J0IHNvY2tldCwgc3RydWN0LCB0aHJlYWRpbmcsIHN5cywgc3VicHJvY2VzcywgdGltZQoKdHJ5OgogICAgZnJvbSBQSUwgaW1wb3J0IEltYWdlCiAgICBIQVNfUElMID0gVHJ1ZQpleGNlcHQgSW1wb3J0RXJyb3I6CiAgICBIQVNfUElMID0gRmFsc2UKCnRyeToKICAgIGltcG9ydCBRdWFydHoKICAgIGZyb20gUXVhcnR6IGltcG9ydCAoCiAgICAgICAgQ0dFdmVudENyZWF0ZU1vdXNlRXZlbnQsIENHRXZlbnRQb3N0LAogICAgICAgIENHRXZlbnRDcmVhdGVLZXlib2FyZEV2ZW50LAogICAgICAgIGtDR0V2ZW50TW91c2VNb3ZlZCwga0NHRXZlbnRMZWZ0TW91c2VEb3duLCBrQ0dFdmVudExlZnRNb3VzZVVwLAogICAgICAgIGtDR0V2ZW50UmlnaHRNb3VzZURvd24sIGtDR0V2ZW50UmlnaHRNb3VzZVVwLAogICAgICAgIGtDR01vdXNlQnV0dG9uTGVmdCwga0NHTW91c2VCdXR0b25SaWdodCwKICAgICAgICBrQ0dISURFdmVudFRhcCwga0NHRXZlbnRTY3JvbGxXaGVlbCwKICAgICAgICBDR0V2ZW50Q3JlYXRlU2Nyb2xsV2hlZWxFdmVudCwga0NHU2Nyb2xsRXZlbnRVbml0UGl4ZWwKICAgICkKICAgIEhBU19RVUFSVFogPSBUcnVlCmV4Y2VwdCBJbXBvcnRFcnJvcjoKICAgIEhBU19RVUFSVFogPSBGYWxzZQoKV0lEVEggID0gODAwCkhFSUdIVCA9IDYwMApQT1JUICAgPSBpbnQoc3lzLmFyZ3ZbMV0pIGlmIGxlbihzeXMuYXJndikgPiAxIGVsc2UgNTkwMApDSFVOSyAgPSA2NTUzNgpTQ0FMRV9YID0gMS4wClNDQUxFX1kgPSAxLjAKCiMgR2V0IHJlYWwgc2NyZWVuIGRpbWVuc2lvbnMgZm9yIHNjYWxpbmcKdHJ5OgogICAgcmVzdWx0ID0gc3VicHJvY2Vzcy5ydW4oCiAgICAgICAgWydzeXN0ZW1fcHJvZmlsZXInLCAnU1BEaXNwbGF5c0RhdGFUeXBlJ10sCiAgICAgICAgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGV4dD1UcnVlLCB0aW1lb3V0PTUKICAgICkKICAgIGltcG9ydCByZQogICAgbSA9IHJlLnNlYXJjaChyJ1Jlc29sdXRpb246IChcZCspIHggKFxkKyknLCByZXN1bHQuc3Rkb3V0KQogICAgaWYgbToKICAgICAgICBTQ1JFRU5fVywgU0NSRUVOX0ggPSBpbnQobS5ncm91cCgxKSksIGludChtLmdyb3VwKDIpKQogICAgICAgIFNDQUxFX1ggPSBTQ1JFRU5fVyAvIFdJRFRICiAgICAgICAgU0NBTEVfWSA9IFNDUkVFTl9IIC8gSEVJR0hUCmV4Y2VwdCBFeGNlcHRpb246CiAgICBTQ0FMRV9YID0gMS4wCiAgICBTQ0FMRV9ZID0gMS4wCgpwcmludChmJ1NjYWxlOiB7U0NBTEVfWDouMmZ9eHtTQ0FMRV9ZOi4yZn0nLCBmbHVzaD1UcnVlKQoKZGVmIGdyYWIoKToKICAgIHRyeToKICAgICAgICBzdWJwcm9jZXNzLnJ1bigKICAgICAgICAgICAgWydzY3JlZW5jYXB0dXJlJywgJy14JywgJy10JywgJ3BuZycsICcvdG1wL19zYy5wbmcnXSwKICAgICAgICAgICAgY2FwdHVyZV9vdXRwdXQ9VHJ1ZSwgdGltZW91dD01CiAgICAgICAgKQogICAgICAgIGlmIEhBU19QSUw6CiAgICAgICAgICAgIGltZyA9IEltYWdlLm9wZW4oJy90bXAvX3NjLnBuZycpLnJlc2l6ZSgoV0lEVEgsIEhFSUdIVCkpLmNvbnZlcnQoJ1JHQkEnKQogICAgICAgICAgICByLCBnLCBiLCBhID0gaW1nLnNwbGl0KCkKICAgICAgICAgICAgYmdyYSA9IEltYWdlLm1lcmdlKCdSR0JBJywgKGIsIGcsIHIsIGEpKQogICAgICAgICAgICByZXR1cm4gYmdyYS50b2J5dGVzKCkKICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICBwcmludChmJ2dyYWIgZXJyb3I6IHtlfScsIGZsdXNoPVRydWUpCiAgICByZXR1cm4gYidceDI4XHgyOFx4MjhceDAwJyAqIChXSURUSCAqIEhFSUdIVCkKCmRlZiBtb3VzZV9ldmVudChidXR0b25fbWFzaywgdngsIHZ5KToKICAgIGlmIG5vdCBIQVNfUVVBUlRaOgogICAgICAgIHJldHVybgogICAgdHJ5OgogICAgICAgIHJ4ID0gaW50KHZ4ICogU0NBTEVfWCkKICAgICAgICByeSA9IGludCh2eSAqIFNDQUxFX1kpCiAgICAgICAgcG9zID0gUXVhcnR6LkNHUG9pbnQocngsIHJ5KQogICAgICAgIGlmIGJ1dHRvbl9tYXNrICYgMToKICAgICAgICAgICAgZSA9IENHRXZlbnRDcmVhdGVNb3VzZUV2ZW50KE5vbmUsIGtDR0V2ZW50TGVmdE1vdXNlRG93biwgcG9zLCBrQ0dNb3VzZUJ1dHRvbkxlZnQpCiAgICAgICAgICAgIENHRXZlbnRQb3N0KGtDR0hJREV2ZW50VGFwLCBlKQogICAgICAgIGVsc2U6CiAgICAgICAgICAgIGUgPSBDR0V2ZW50Q3JlYXRlTW91c2VFdmVudChOb25lLCBrQ0dFdmVudExlZnRNb3VzZVVwLCBwb3MsIGtDR01vdXNlQnV0dG9uTGVmdCkKICAgICAgICAgICAgQ0dFdmVudFBvc3Qoa0NHSElERXZlbnRUYXAsIGUpCiAgICAgICAgZTIgPSBDR0V2ZW50Q3JlYXRlTW91c2VFdmVudChOb25lLCBrQ0dFdmVudE1vdXNlTW92ZWQsIHBvcywga0NHTW91c2VCdXR0b25MZWZ0KQogICAgICAgIENHRXZlbnRQb3N0KGtDR0hJREV2ZW50VGFwLCBlMikKICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZXg6CiAgICAgICAgcHJpbnQoZidtb3VzZSBlcnJvcjoge2V4fScsIGZsdXNoPVRydWUpCgojIFJGQiBrZXlzeW0gdG8gbWFjT1Mga2V5Y29kZSBtYXAgKGNvbW1vbiBrZXlzKQpLRVlTWU1fTUFQID0gewogICAgMHhmZjA4OiA1MSwgICAjIEJhY2tTcGFjZQogICAgMHhmZjA5OiA0OCwgICAjIFRhYgogICAgMHhmZjBkOiAzNiwgICAjIFJldHVybgogICAgMHhmZjFiOiA1MywgICAjIEVzY2FwZQogICAgMHhmZjUwOiAxMTUsICAjIEhvbWUKICAgIDB4ZmY1MTogMTIzLCAgIyBMZWZ0CiAgICAweGZmNTI6IDEyNiwgICMgVXAKICAgIDB4ZmY1MzogMTI0LCAgIyBSaWdodAogICAgMHhmZjU0OiAxMjUsICAjIERvd24KICAgIDB4ZmY1NTogMTE2LCAgIyBQYWdlIFVwCiAgICAweGZmNTY6IDEyMSwgICMgUGFnZSBEb3duCiAgICAweGZmNTc6IDExOSwgICMgRW5kCiAgICAweGZmNjM6IDExNCwgICMgSW5zZXJ0CiAgICAweGZmMTM6IDcxLCAgICMgRGVsZXRlIChOdW0gTG9jaykKICAgIDB4ZmZmZjogMTE3LCAgIyBEZWxldGUKICAgIDB4ZmZlMTogNTYsICAgIyBTaGlmdF9MCiAgICAweGZmZTI6IDU2LCAgICMgU2hpZnRfUgogICAgMHhmZmUzOiA1OSwgICAjIENvbnRyb2xfTAogICAgMHhmZmU0OiA1OSwgICAjIENvbnRyb2xfUgogICAgMHhmZmU3OiA1NSwgICAjIE1ldGFfTCAoQ21kKQogICAgMHhmZmU4OiA1NSwgICAjIE1ldGFfUiAoQ21kKQogICAgMHhmZmU5OiA1OCwgICAjIEFsdF9MCiAgICAweGZmZWE6IDYxLCAgICMgQWx0X1IKICAgIDB4ZmZiZTogMTIyLCAgIyBGMQogICAgMHhmZmJmOiAxMjAsICAjIEYyCiAgICAweGZmYzA6IDk5LCAgICMgRjMKICAgIDB4ZmZjMTogMTE4LCAgIyBGNAogICAgMHhmZmMyOiA5NiwgICAjIEY1CiAgICAweGZmYzM6IDk3LCAgICMgRjYKICAgIDB4ZmZjNDogOTgsICAgIyBGNwogICAgMHhmZmM1OiAxMDAsICAjIEY4Cn0KCiMgQVNDSUkgdG8gbWFjT1Mga2V5Y29kZQpBU0NJSV9NQVAgPSB7CiAgICAnYSc6MCwncyc6MSwnZCc6MiwnZic6MywnaCc6NCwnZyc6NSwneic6NiwneCc6NywnYyc6OCwndic6OSwKICAgICdiJzoxMSwncSc6MTIsJ3cnOjEzLCdlJzoxNCwncic6MTUsJ3knOjE2LCd0JzoxNywnMSc6MTgsJzInOjE5LAogICAgJzMnOjIwLCc0JzoyMSwnNic6MjIsJzUnOjIzLCc9JzoyNCwnOSc6MjUsJzcnOjI2LCctJzoyNywnOCc6MjgsCiAgICAnMCc6MjksJ10nOjMwLCdvJzozMSwndSc6MzIsJ1snOjMzLCdpJzozNCwncCc6MzUsJ1xyJzozNiwnbCc6MzcsCiAgICAnaic6MzgsIiciOjM5LCdrJzo0MCwnOyc6NDEsJ1xcJzo0MiwnLCc6NDMsJy8nOjQ0LCduJzo0NSwnbSc6NDYsCiAgICAnLic6NDcsJ1x0Jzo0OCwnICc6NDksJ2AnOjUwLCdceDA4Jzo1MSwKfQoKZGVmIGtleV9ldmVudChkb3duLCBrZXlzeW0pOgogICAgaWYgbm90IEhBU19RVUFSVFo6CiAgICAgICAgcmV0dXJuCiAgICB0cnk6CiAgICAgICAga2V5Y29kZSA9IE5vbmUKICAgICAgICBpZiBrZXlzeW0gaW4gS0VZU1lNX01BUDoKICAgICAgICAgICAga2V5Y29kZSA9IEtFWVNZTV9NQVBba2V5c3ltXQogICAgICAgIGVsaWYga2V5c3ltIDwgMHgxMDA6CiAgICAgICAgICAgIGNoID0gY2hyKGtleXN5bSkubG93ZXIoKQogICAgICAgICAgICBrZXljb2RlID0gQVNDSUlfTUFQLmdldChjaCkKICAgICAgICBpZiBrZXljb2RlIGlzIG5vdCBOb25lOgogICAgICAgICAgICBlID0gQ0dFdmVudENyZWF0ZUtleWJvYXJkRXZlbnQoTm9uZSwga2V5Y29kZSwgYm9vbChkb3duKSkKICAgICAgICAgICAgQ0dFdmVudFBvc3Qoa0NHSElERXZlbnRUYXAsIGUpCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGV4OgogICAgICAgIHByaW50KGYna2V5IGVycm9yOiB7ZXh9JywgZmx1c2g9VHJ1ZSkKCmRlZiBzZW5kX2FsbChjb25uLCBkYXRhKToKICAgIG12ID0gbWVtb3J5dmlldyhkYXRhKQogICAgcG9zID0gMAogICAgd2hpbGUgcG9zIDwgbGVuKG12KToKICAgICAgICBuID0gY29ubi5zZW5kKG12W3Bvczpwb3MgKyBDSFVOS10pCiAgICAgICAgaWYgbiA9PSAwOgogICAgICAgICAgICByYWlzZSBDb25uZWN0aW9uRXJyb3IoJ2Nsb3NlZCcpCiAgICAgICAgcG9zICs9IG4KCmRlZiBoYW5kbGUoY29ubik6CiAgICB0cnk6CiAgICAgICAgY29ubi5zZW5kKGInUkZCIDAwMy4wMDhcbicpCiAgICAgICAgY29ubi5yZWN2KDEyKQogICAgICAgIGNvbm4uc2VuZChzdHJ1Y3QucGFjaygnQkInLCAxLCAxKSkKICAgICAgICBjb25uLnJlY3YoMSkKICAgICAgICBjb25uLnNlbmQoc3RydWN0LnBhY2soJyFJJywgMCkpCiAgICAgICAgY29ubi5yZWN2KDEpCiAgICAgICAgcGYgICA9IHN0cnVjdC5wYWNrKCchQkJCQkhISEJCQnh4eCcsIDMyLCAyNCwgMCwgMSwgMjU1LCAyNTUsIDI1NSwgMTYsIDgsIDApCiAgICAgICAgbmFtZSA9IGInaU9TIFNpbXVsYXRvcicKICAgICAgICBjb25uLnNlbmQoc3RydWN0LnBhY2soJyFISCcsIFdJRFRILCBIRUlHSFQpICsgcGYgKwogICAgICAgICAgICAgICAgICBzdHJ1Y3QucGFjaygnIUknLCBsZW4obmFtZSkpICsgbmFtZSkKICAgICAgICBmcmFtZSAgICA9IGdyYWIoKQogICAgICAgIGxhc3RfY2FwID0gdGltZS50aW1lKCkKICAgICAgICB3aGlsZSBUcnVlOgogICAgICAgICAgICBoZHIgPSBjb25uLnJlY3YoMSkKICAgICAgICAgICAgaWYgbm90IGhkcjoKICAgICAgICAgICAgICAgIGJyZWFrCiAgICAgICAgICAgIHQgPSBoZHJbMF0KICAgICAgICAgICAgaWYgdCA9PSAzOiAgICMgRnJhbWVidWZmZXJVcGRhdGVSZXF1ZXN0CiAgICAgICAgICAgICAgICBkICAgID0gY29ubi5yZWN2KDkpCiAgICAgICAgICAgICAgICBpbmNyID0gZFswXQogICAgICAgICAgICAgICAgbm93ICA9IHRpbWUudGltZSgpCiAgICAgICAgICAgICAgICBpZiBub3QgaW5jciBvciBub3cgLSBsYXN0X2NhcCA+IDAuMzoKICAgICAgICAgICAgICAgICAgICBmcmFtZSAgICA9IGdyYWIoKQogICAgICAgICAgICAgICAgICAgIGxhc3RfY2FwID0gbm93CiAgICAgICAgICAgICAgICBoZHJfcGt0ID0gKGInXHgwMFx4MDBceDAwXHgwMScgKwogICAgICAgICAgICAgICAgICAgICAgICAgICBzdHJ1Y3QucGFjaygnIUhISEhpJywgMCwgMCwgV0lEVEgsIEhFSUdIVCwgMCkpCiAgICAgICAgICAgICAgICBzZW5kX2FsbChjb25uLCBoZHJfcGt0ICsgZnJhbWUpCiAgICAgICAgICAgIGVsaWYgdCA9PSA0OiAgICMgS2V5RXZlbnQKICAgICAgICAgICAgICAgIGQgICAgICA9IGNvbm4ucmVjdig3KQogICAgICAgICAgICAgICAgZG93biAgID0gZFswXQogICAgICAgICAgICAgICAga2V5c3ltID0gc3RydWN0LnVucGFjaygnIUknLCBkWzM6N10pWzBdCiAgICAgICAgICAgICAgICBrZXlfZXZlbnQoZG93biwga2V5c3ltKQogICAgICAgICAgICBlbGlmIHQgPT0gNTogICAjIFBvaW50ZXJFdmVudAogICAgICAgICAgICAgICAgZCAgICAgID0gY29ubi5yZWN2KDUpCiAgICAgICAgICAgICAgICBibWFzayAgPSBkWzBdCiAgICAgICAgICAgICAgICB2eCAgICAgPSBzdHJ1Y3QudW5wYWNrKCchSCcsIGRbMTozXSlbMF0KICAgICAgICAgICAgICAgIHZ5ICAgICA9IHN0cnVjdC51bnBhY2soJyFIJywgZFszOjVdKVswXQogICAgICAgICAgICAgICAgbW91c2VfZXZlbnQoYm1hc2ssIHZ4LCB2eSkKICAgICAgICAgICAgZWxpZiB0ID09IDI6ICAgIyBTZXRFbmNvZGluZ3MKICAgICAgICAgICAgICAgIG4gPSBzdHJ1Y3QudW5wYWNrKCcheEgnLCBjb25uLnJlY3YoMykpWzBdCiAgICAgICAgICAgICAgICBjb25uLnJlY3YobiAqIDQpCiAgICAgICAgICAgIGVsaWYgdCA9PSAwOiAgICMgU2V0UGl4ZWxGb3JtYXQKICAgICAgICAgICAgICAgIGNvbm4ucmVjdigxOSkKICAgICAgICAgICAgZWxzZToKICAgICAgICAgICAgICAgIGJyZWFrCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIHBhc3MKICAgIGZpbmFsbHk6CiAgICAgICAgY29ubi5jbG9zZSgpCgpzcnYgPSBzb2NrZXQuc29ja2V0KCkKc3J2LnNldHNvY2tvcHQoc29ja2V0LlNPTF9TT0NLRVQsIHNvY2tldC5TT19SRVVTRUFERFIsIDEpCnNydi5iaW5kKCgnMC4wLjAuMCcsIFBPUlQpKQpzcnYubGlzdGVuKDEwKQpwcmludChmJ1ZOQyByZWFkeSA6e1BPUlR9IHtXSURUSH14e0hFSUdIVH0gUElMPXtIQVNfUElMfSBRdWFydHo9e0hBU19RVUFSVFp9JywgZmx1c2g9VHJ1ZSkKd2hpbGUgVHJ1ZToKICAgIGMsIF8gPSBzcnYuYWNjZXB0KCkKICAgIHRocmVhZGluZy5UaHJlYWQodGFyZ2V0PWhhbmRsZSwgYXJncz0oYywpLCBkYWVtb249VHJ1ZSkuc3RhcnQoKQo=' | base64 -d > /tmp/vnc_server.py
+          python3 -c "import ast; ast.parse(open('/tmp/vnc_server.py').read()); print('VNC script OK')"
+
+      - name: Start Python VNC server
+        run: |
+          sudo launchctl unload             /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
+          sudo pkill -f ARDAgent 2>/dev/null || true
+          sleep 1
+
+          python3 /tmp/vnc_server.py "$VNC_PORT" > /tmp/vnc.log 2>&1 &
+          VNC_PY_PID=$!
+          echo "VNC_PY_PID=$VNC_PY_PID" >> "$GITHUB_ENV"
+          sleep 2
+
+          kill -0 "$VNC_PY_PID" 2>/dev/null             && echo "Python VNC running (PID $VNC_PY_PID) on :${VNC_PORT}"             || { echo "VNC failed"; cat /tmp/vnc.log; exit 1; }
+
+          cat /tmp/vnc.log
+          lsof -i :"$VNC_PORT" | grep LISTEN
+
+      - name: Create iPhone 15 Pro Max simulator
+        id: sim
+        run: |
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "
+          import json,sys
+          avail=[r for r in json.load(sys.stdin).get('runtimes',[])
+                 if 'iOS' in r.get('name','') and r.get('isAvailable',False)]
+          if not avail: sys.exit(1)
+          print(sorted(avail,key=lambda r:r.get('version','0'))[-1]['identifier'])
+          ")
+          echo "Runtime: $RUNTIME"
+
+          UDID=""
+          for DT in             "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max"             "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro"             "com.apple.CoreSimulator.SimDeviceType.iPhone-15"; do
+            UDID=$(xcrun simctl create "iPhone 15 Pro Max" "$DT" "$RUNTIME" 2>/dev/null || true)
+            [ -n "$UDID" ] && { echo "Device: $DT"; break; }
+          done
+
+          [ -n "$UDID" ] || { echo "Failed to create simulator"; exit 1; }
+          echo "UDID: $UDID"
+          echo "udid=$UDID"     >> "$GITHUB_OUTPUT"
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Boot simulator
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          xcrun simctl boot "$UDID"
+
+          STATE=""
+          for i in $(seq 1 45); do
+            STATE=$(xcrun simctl list devices -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin); u=sys.argv[1]
+          for devs in d.get('devices',{}).values():
+            for dev in devs:
+              if dev.get('udid')==u:
+                print(dev.get('state','')); sys.exit(0)
+          " "$UDID" 2>/dev/null || true)
+            echo "  [$i/45] state=${STATE:-?}"
+            [ "$STATE" = "Booted" ] && break
+            sleep 2
+          done
+
+          [ "$STATE" = "Booted" ] || { echo "Boot timeout"; exit 1; }
+          open -a Simulator
+          sleep 5
+          echo "Simulator open"
+
+      - name: Start websockify bridge
+        run: |
+          if command -v websockify &>/dev/null; then
+            websockify --web=/tmp/novnc --log-file=/tmp/ws.log               "$NOVNC_PORT" localhost:"$VNC_PORT" &
+          else
+            python3 -m websockify --web=/tmp/novnc --log-file=/tmp/ws.log               "$NOVNC_PORT" localhost:"$VNC_PORT" &
+          fi
+          WS_PID=$!
+          echo "WS_PID=$WS_PID" >> "$GITHUB_ENV"
+          sleep 3
+          kill -0 "$WS_PID" 2>/dev/null             && echo "websockify up (PID $WS_PID)"             || { echo "websockify failed"; cat /tmp/ws.log; exit 1; }
+
+      - name: Open cloudflared tunnel
+        id: tunnel
+        run: |
+          /tmp/cloudflared tunnel             --url "http://localhost:${NOVNC_PORT}"             --logfile /tmp/cf.log             --no-autoupdate &
+          CF_PID=$!
+          echo "CF_PID=$CF_PID" >> "$GITHUB_ENV"
+
+          TUNNEL_URL=""
+          for i in $(seq 1 40); do
+            TUNNEL_URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com'               /tmp/cf.log 2>/dev/null | head -1 || true)
+            [ -n "$TUNNEL_URL" ] && break
+            sleep 2
+          done
+
+          [ -n "$TUNNEL_URL" ] || { echo "Tunnel failed"; cat /tmp/cf.log; exit 1; }
+          echo "tunnel_url=$TUNNEL_URL" >> "$GITHUB_OUTPUT"
+
+          printf '\n══════════════════════════════════════════\n'
+          printf '  Session Ready\n'
+          printf '──────────────────────────────────────────\n'
+          printf '  URL    : %s/vnc.html\n' "$TUNNEL_URL"
+          printf '  Auth   : NONE - bam Ket noi truc tiep\n'
+          printf '  Device : iPhone 15 Pro Max Simulator\n'
+          printf '══════════════════════════════════════════\n'
+
+      - name: Maintain session
+        run: |
+          DURATION="${{ steps.cfg.outputs.duration }}"
+          UDID="${{ steps.sim.outputs.udid }}"
+          TUNNEL="${{ steps.tunnel.outputs.tunnel_url }}"
+          DEADLINE=$(( $(date +%s) + DURATION * 60 ))
+          echo "Active for ${DURATION}m — ${TUNNEL}/vnc.html"
+
+          while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+            REMAINING=$(( (DEADLINE - $(date +%s)) / 60 ))
+            STATE=$(xcrun simctl list devices -j 2>/dev/null | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)
+          for devs in d.get('devices',{}).values():
+            for dev in devs:
+              if dev.get('udid')=='$UDID':
+                print(dev.get('state','Unknown')); sys.exit(0)
+          print('Unknown')
+          " 2>/dev/null || echo "Unknown")
+            echo "[$(date '+%H:%M:%S')] sim=${STATE} remaining=${REMAINING}m"
+            [ "$STATE" = "Shutdown" ] && {
+              xcrun simctl boot "$UDID" 2>/dev/null || true
+              open -a Simulator
+            }
+            sleep 30
+          done
+          echo "Session complete"
+
+      - name: Teardown
+        if: always()
+        run: |
+          kill "$CF_PID"      2>/dev/null || true
+          kill "$WS_PID"      2>/dev/null || true
+          kill "$VNC_PY_PID"  2>/dev/null || true
+          xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+          xcrun simctl delete   "$SIM_UDID" 2>/dev/null || true
+          echo "Done"
